@@ -19,7 +19,6 @@ jobs:
 
       - name: Patch go.mod for runner if needed
         run: |
-          echo "Runner Go version:"
           go version
           sed -i 's/^go 1\.27\..*/go 1.22/' go.mod
 
@@ -33,12 +32,17 @@ jobs:
 
       - name: Experiment 1 - Final code with -race + curl session + graceful shutdown
         run: |
-          echo "=== EXP 1: FINAL CODE ==="
-          CGO_ENABLED=1 go run -race . > exp1_server.log 2>&1 &
-          SRV_PID=$!
-          sleep 3
+          echo "=== EXP 1: BUILD ==="
+          CGO_ENABLED=1 go build -race -o /tmp/srv1 .
 
-          echo "--- CURL SESSION ---"
+          echo "=== EXP 1: CURL SESSION ==="
+          /tmp/srv1 > /tmp/exp1_curl.log 2>&1 &
+          SRV_PID=$!
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:8080/stats > /dev/null 2>&1; then break; fi
+            sleep 0.2
+          done
+
           echo ">> POST /data (201)"
           curl -s -i -X POST http://localhost:8080/data -d '{"key":"k1","value":"v1"}'
           echo ""
@@ -73,23 +77,25 @@ jobs:
           curl -s -i http://localhost:8080/stats
           echo ""
 
-          echo "--- SHUTDOWN AFTER CURL ---"
-          kill -INT $SRV_PID 2>/dev/null || true
+          kill -INT $SRV_PID
           wait $SRV_PID
           echo "exp1 curl server exit: $?"
-          cat exp1_server.log
+          cat /tmp/exp1_curl.log
 
-          echo "--- EXP 1 LOAD GENERATOR ---"
-          CGO_ENABLED=1 go run -race . > exp1_load_server.log 2>&1 &
+          echo "=== EXP 1: LOAD GENERATOR (-race) ==="
+          /tmp/srv1 > /tmp/exp1_load.log 2>&1 &
           SRV_PID=$!
-          sleep 3
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:8080/stats > /dev/null 2>&1; then break; fi
+            sleep 0.2
+          done
           go run ./cmd/load
-          kill -INT $SRV_PID 2>/dev/null || true
+          kill -INT $SRV_PID
           wait $SRV_PID
           echo "exp1 load server exit: $?"
-          cat exp1_load_server.log
+          cat /tmp/exp1_load.log
 
-      - name: Experiment 2 - Counter not protected
+      - name: Experiment 2 - Counter not protected (-race)
         run: |
           echo "=== EXP 2: COUNTER NOT PROTECTED ==="
           rm -rf /tmp/exp2 && cp -r . /tmp/exp2
@@ -103,16 +109,22 @@ jobs:
           s = s.replace("return s.requests.Load()", "return s.requests")
           open(p, "w").write(s)
           '
-          CGO_ENABLED=1 go run -race . > /tmp/exp2_server.log 2>&1 &
+          CGO_ENABLED=1 go build -race -o /tmp/srv2 .
+          /tmp/srv2 > /tmp/exp2_load.log 2>&1 &
           SRV_PID=$!
-          sleep 3
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:8080/stats > /dev/null 2>&1; then break; fi
+            sleep 0.2
+          done
           go run ./cmd/load || true
           kill -INT $SRV_PID 2>/dev/null || true
-          wait $SRV_PID || true
-          echo "--- EXP 2 SERVER LOG (first 80 lines) ---"
-          head -n 80 /tmp/exp2_server.log
+          wait $SRV_PID || echo "exp2 server exit: $?"
+          echo "--- EXP 2 SERVER LOG (first 40 lines) ---"
+          head -n 40 /tmp/exp2_load.log
+          echo "--- EXP 2 DATA RACE COUNT ---"
+          grep -c "WARNING: DATA RACE" /tmp/exp2_load.log || true
 
-      - name: Experiment 3 - Store not protected
+      - name: Experiment 3 - Store not protected (-race)
         run: |
           echo "=== EXP 3: STORE NOT PROTECTED ==="
           rm -rf /tmp/exp3 && cp -r . /tmp/exp3
@@ -127,11 +139,19 @@ jobs:
               s = s.replace(line, "")
           open(p, "w").write(s)
           '
-          CGO_ENABLED=1 go run -race . > /tmp/exp3_server.log 2>&1 &
+          CGO_ENABLED=1 go build -race -o /tmp/srv3 .
+          /tmp/srv3 > /tmp/exp3_load.log 2>&1 &
           SRV_PID=$!
-          sleep 3
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:8080/stats > /dev/null 2>&1; then break; fi
+            sleep 0.2
+          done
           go run ./cmd/load || true
           kill -INT $SRV_PID 2>/dev/null || true
-          wait $SRV_PID || true
-          echo "--- EXP 3 SERVER LOG (first 80 lines) ---"
-          head -n 80 /tmp/exp3_server.log
+          wait $SRV_PID || echo "exp3 server exit: $?"
+          echo "--- EXP 3 SERVER LOG (first 40 lines) ---"
+          head -n 40 /tmp/exp3_load.log
+          echo "--- EXP 3 DATA RACE COUNT ---"
+          grep -c "WARNING: DATA RACE" /tmp/exp3_load.log || true
+          echo "--- EXP 3 FATAL ERROR ---"
+          grep -n "fatal error" /tmp/exp3_load.log || true
