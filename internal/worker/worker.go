@@ -44,7 +44,9 @@ func (w *Worker) Start() {
 	}
 }
 
+// Stop signals the worker to exit and waits until it has finished cleanup.
 func (w *Worker) Stop() {
 	close(w.stopCh)
 	<-w.doneCh
 }
+

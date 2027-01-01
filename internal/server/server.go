@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"time"
 	"sync/atomic"
+	"time"
 
 	"github.com/MaqsatCR7/assignment2/internal/model"
 	"github.com/MaqsatCR7/assignment2/internal/store"
@@ -39,11 +39,44 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /stats", s.handleStats)
 }
 
-// Handler returns the http.Handler wrapped with the request-counting middleware.
+// jsonErrorInterceptor ensures even default http.ServeMux 404/405 responses are returned as JSON.
+type jsonErrorInterceptor struct {
+	http.ResponseWriter
+	intercepted bool
+}
+
+func (j *jsonErrorInterceptor) WriteHeader(code int) {
+	if (code == http.StatusNotFound || code == http.StatusMethodNotAllowed) &&
+		j.Header().Get("Content-Type") != "application/json" {
+		j.intercepted = true
+		j.Header().Set("Content-Type", "application/json")
+		j.Header().Del("Content-Length")
+		j.Header().Del("X-Content-Type-Options")
+		j.ResponseWriter.WriteHeader(code)
+		msg := "not found"
+		if code == http.StatusMethodNotAllowed {
+			msg = "method not allowed"
+		}
+		_ = json.NewEncoder(j.ResponseWriter).Encode(model.ErrorResponse{Error: msg})
+		return
+	}
+	j.ResponseWriter.WriteHeader(code)
+}
+
+func (j *jsonErrorInterceptor) Write(b []byte) (int, error) {
+	if j.intercepted {
+		// Discard the plain-text body written by http.ServeMux after our JSON error.
+		return len(b), nil
+	}
+	return j.ResponseWriter.Write(b)
+}
+
+// Handler returns the http.Handler wrapped with the request-counting middleware
+// and JSON error interception for default http.ServeMux 404/405 responses.
 func (s *Server) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.requests.Add(1)
-		s.mux.ServeHTTP(w, r)
+		s.mux.ServeHTTP(&jsonErrorInterceptor{ResponseWriter: w}, r)
 	})
 }
 
