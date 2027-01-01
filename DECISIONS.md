@@ -14,3 +14,6 @@
 3. **Worker stop & wait:** `Worker.Start` selects on `ticker.C` and `stopCh`; `Worker.Stop` closes `stopCh` and waits on `<-doneCh`. If `main` does not wait, the process can exit before `ticker.Stop()` or final logging finishes.
 4. **4xx change request:** Add `clientErrors atomic.Int64` on `Server` in `internal/server/server.go`, wrap `ResponseWriter` in `Handler()` to record status codes, increment on `400..499`, and add `ClientErrors` (`json:"client_errors"`) to `model.StatsResponse` in `internal/model/types.go`.
 5. **Checkpoint / self-check:** Verified on Windows (`go1.27.5 windows/amd64`): `go vet ./...` passed (exit 0), server built and listened on `:8080`, `go run ./cmd/load` reported `1001 requests, 1000 keys` (exit 0), `GET /data` returned `200 application/json`, default `http.ServeMux` `PUT /data` (`405`) and `GET /unknown` (`404`) returned `text/plain; charset=utf-8`. No lock is held longer than needed. `-race` requires cgo + `gcc` (unavailable on this machine).
+
+
+- Final Windows verification confirmed on 2027-01-01; code and docs ready for submission.
